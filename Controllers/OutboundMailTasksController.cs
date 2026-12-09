@@ -447,7 +447,7 @@ public sealed class OutboundMailTasksController : Controller
             && a.IsEnabled && a.Provider != ProviderType.IMPORT).Select(a => a.Id).ToListAsync(cancellationToken);
         if (accounts.Count != ids.Count) return BadRequest(new { message = "所选账号已停用、不存在或无权使用。" });
         foreach (var id in accounts) _preparationQueue!.Enqueue(id, MailSyncRequestPriority.Interactive,
-            MailSyncRequestKind.PrepareSending, new MailSyncRequestOptions(7, RequestedByUserId: userId));
+            MailSyncRequestKind.PrepareSending, new MailSyncRequestOptions(7, RequestedByUserId: userId), MailSyncTrigger.Manual);
         return Json(new { queued = accounts.Count });
     }
 

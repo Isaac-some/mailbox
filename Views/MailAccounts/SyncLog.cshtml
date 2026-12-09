@@ -1,0 +1,78 @@
+@using MailArchiver.Models
+@using MailArchiver.Services
+@inject MailArchiver.Utilities.DateTimeHelper DateTimes
+@model MailArchiver.ViewModels.MailSyncLogViewModel
+@{
+    ViewData["Title"] = "同步日志";
+    var sources = new (MailSyncTrigger Trigger, string Label)[]
+    {
+        (MailSyncTrigger.Manual, "人工操作"),
+        (MailSyncTrigger.Automatic, "后台任务"),
+        (MailSyncTrigger.Unknown, "来源未知")
+    };
+    var version = typeof(SyncFailureRecord).Assembly.GetName().Version!.ToString(3);
+}
+<a asp-controller="Emails" asp-action="Index" asp-route-SelectedAccountId="@Model.AccountId"
+   class="btn btn-light btn-sm mb-3">返回邮箱</a>
+<h1 class="h3">同步日志</h1>
+<p>@Model.EmailAddress</p>
+@if (Model.LastSync > DateTime.UnixEpoch)
+{
+    <p>最近同步成功 @DateTimes.ConvertUtcToDisplayTime(Model.LastSync).ToString("yyyy-MM-dd HH:mm:ss")</p>
+}
+<nav class="nav nav-tabs mb-3" aria-label="同步日志来源">
+    @foreach (var source in sources)
+    {
+        <a asp-action="SyncLog" asp-route-id="@Model.AccountId" asp-route-trigger="@source.Trigger"
+           class="nav-link @(source.Trigger == Model.Trigger ? "active" : "")"
+           aria-current="@(source.Trigger == Model.Trigger ? "page" : null)">@source.Label</a>
+    }
+</nav>
+@if (Model.Failures.Count == 0)
+{
+    <p>最近 7 天没有此来源的失败记录。</p>
+}
+else
+{
+    <p>最近 7 天的同步失败，最多显示 100 条。</p>
+    <div class="table-responsive">
+        <table class="table align-middle">
+            <thead>
+                <tr><th scope="col">时间</th><th scope="col">操作</th><th scope="col">错误详情</th><th scope="col">诊断</th></tr>
+            </thead>
+            <tbody>
+            @foreach (var failure in Model.Failures)
+            {
+                var operation = MailSyncDiagnosticReport.OperationLabel(failure.Operation);
+                var message = failure.ExceptionCategory == nameof(TimeoutException) && failure.FailureStage == nameof(MailFailureStage.TargetConnect)
+                    ? "连接邮箱服务器超时。"
+                    : MailConnectionFailurePolicy.SafeMessage(failure.ErrorCode);
+                var copyText = MailSyncDiagnosticReport.Format(failure, Model.EmailAddress, Model.Provider,
+                    Model.ImapHost, Model.ImapPort, Model.IncomingAuth, Model.LastSync, version);
+                <tr>
+                    <td>@DateTimes.ConvertUtcToDisplayTime(failure.OccurredAtUtc).ToString("yyyy-MM-dd HH:mm:ss")</td>
+                    <td>@operation</td>
+                    <td>@message
+                        <div class="small text-muted text-break">@failure.ErrorCode / @failure.FailureStage / @failure.ExceptionCategory</div>
+                        @if (failure.DiagnosticDetail is not null)
+                        {
+                            <div class="small text-muted text-break">@failure.DiagnosticDetail</div>
+                        }
+                    </td>
+                    <td>
+                        <button class="btn btn-outline-secondary btn-sm text-nowrap" type="button" data-diagnostic="@copyText">
+                            <i class="bi bi-clipboard" aria-hidden="true"></i> 复制故障报告
+                        </button>
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+    <p id="diagnostic-copy-status" class="small" role="status"></p>
+    <textarea id="diagnostic-copy-fallback" class="form-control" rows="8" aria-label="诊断记录" readonly hidden></textarea>
+}
+
+@section Scripts {
+    <script src="~/js/sync-log.js" asp-append-version="true"></script>
+}

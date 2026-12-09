@@ -11,6 +11,7 @@ public interface ISyncFailureRecorder
         int accountId,
         string operation,
         MailFailure failure,
+        MailSyncTrigger trigger = MailSyncTrigger.Unknown,
         CancellationToken cancellationToken = default);
 }
 
@@ -21,6 +22,7 @@ public sealed class SyncFailureRecorder(MailArchiverDbContext context) : ISyncFa
         int accountId,
         string operation,
         MailFailure failure,
+        MailSyncTrigger trigger = MailSyncTrigger.Unknown,
         CancellationToken cancellationToken = default)
     {
         context.SyncFailureRecords.Add(new SyncFailureRecord
@@ -28,6 +30,8 @@ public sealed class SyncFailureRecorder(MailArchiverDbContext context) : ISyncFa
             JobId = jobId,
             MailAccountId = accountId,
             Operation = operation,
+            Trigger = trigger,
+            DiagnosticDetail = failure.DiagnosticDetail,
             ErrorCode = failure.Code.ToString(),
             FailureStage = failure.Stage.ToString(),
             ExceptionCategory = failure.ExceptionCategory,

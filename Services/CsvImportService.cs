@@ -445,7 +445,7 @@ public sealed class CsvImportService : BackgroundService, ICsvImportService
     {
         try
         {
-            await recorder.RecordAsync(jobId, accountId, "VerifyCredential", failure);
+            await recorder.RecordAsync(jobId, accountId, "VerifyCredential", failure, MailSyncTrigger.Automatic);
         }
         catch (Exception exception)
         {

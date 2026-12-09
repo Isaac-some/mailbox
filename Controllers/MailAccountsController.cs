@@ -154,7 +154,8 @@ namespace MailArchiver.Controllers
                         if (account is { IsEnabled: true } && account.Provider != ProviderType.IMPORT)
                         {
                             var requestedAt = DateTime.UtcNow;
-                            var queued = _onDemandSyncQueue.Enqueue(account.Id, MailSyncRequestPriority.Interactive);
+                            var queued = _onDemandSyncQueue.Enqueue(account.Id, MailSyncRequestPriority.Interactive,
+                                trigger: MailSyncTrigger.Manual);
                             ViewBag.PriorityAccountId = account.Id;
                             ViewBag.PriorityRequestedAt = queued.State == MailSyncQueueState.Running ? null : requestedAt.ToString("O");
                         }
@@ -1599,7 +1600,8 @@ namespace MailArchiver.Controllers
             var queueStatus = _onDemandSyncQueue.Enqueue(
                 id,
                 MailSyncRequestPriority.Interactive,
-                options: syncOptions);
+                options: syncOptions,
+                trigger: MailSyncTrigger.Manual);
             if (isMailboxRefresh)
             {
                 return Json(new
@@ -1628,6 +1630,38 @@ namespace MailArchiver.Controllers
                 : $"{upstreamSync.Summary} {queueMessage}";
 
             return RedirectToAction(nameof(Index));
+        }
+
+        [HttpGet]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> SyncLog(int id, CancellationToken cancellationToken, MailSyncTrigger trigger = MailSyncTrigger.Manual)
+        {
+            if (!Enum.IsDefined(trigger))
+                return BadRequest();
+
+            var account = await ManageableMailAccounts()
+                .AsNoTracking()
+                .Where(account => account.Id == id)
+                .Select(account => new
+                {
+                    account.EmailAddress, account.LastSync, account.MailProviderKind,
+                    account.ImapServer, account.ImapPort, account.PreferredIncomingAuth
+                })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (account is null)
+                return NotFound();
+
+            var cutoff = DateTime.UtcNow.AddDays(-7);
+            var failures = await _context.SyncFailureRecords
+                .AsNoTracking()
+                .Where(record => record.MailAccountId == id && record.Trigger == trigger && record.OccurredAtUtc >= cutoff)
+                .OrderByDescending(record => record.OccurredAtUtc)
+                .ThenByDescending(record => record.Id)
+                .Take(100)
+                .ToListAsync(cancellationToken);
+
+            return View(new MailSyncLogViewModel(id, account.EmailAddress, account.LastSync, account.MailProviderKind,
+                account.ImapServer, account.ImapPort, account.PreferredIncomingAuth, trigger, failures));
         }
 
         [HttpPost]
@@ -1769,7 +1803,7 @@ namespace MailArchiver.Controllers
                 }
 
                 _onDemandSyncQueue.Enqueue(id, MailSyncRequestPriority.Interactive,
-                    MailSyncRequestKind.FullResync);
+                    MailSyncRequestKind.FullResync, trigger: MailSyncTrigger.Manual);
                 var currentUsername = authService.GetCurrentUserDisplayName(HttpContext);
                 if (!string.IsNullOrEmpty(currentUsername))
                     await _accessLogService.LogAccessAsync(currentUsername, AccessLogType.Account,

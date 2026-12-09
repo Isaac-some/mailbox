@@ -31,6 +31,8 @@ public static class LocalDatabaseSchemaUpgrade
             await ExecuteAsync(connection,
                 "CREATE INDEX IF NOT EXISTS \"IX_SyncFailureRecords_OccurredAtUtc\" ON \"SyncFailureRecords\" (\"OccurredAtUtc\");",
                 cancellationToken);
+            await EnsureTextColumnAsync(connection, "SyncFailureRecords", "Trigger", "Unknown", cancellationToken);
+            await EnsureNullableTextColumnAsync(connection, "SyncFailureRecords", "DiagnosticDetail", cancellationToken);
             await EnsureNullableTextColumnAsync(connection, "MailAccounts", "OAuthGrantedScopes", cancellationToken);
             await EnsureNullableTextColumnAsync(connection, "MailAccounts", "OAuthRedirectUri", cancellationToken);
             await EnsureNullableTextColumnAsync(connection, "MailAccounts", "MailProviderKind", cancellationToken);

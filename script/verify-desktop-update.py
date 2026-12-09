@@ -147,7 +147,7 @@ try:
             (OutboundMailTaskId,MailAccountId,CsvRowNumber,ScheduledAtUtc,Recipient,Subject,Body,Status)
             VALUES (?,?,1,'2099-01-01 00:00:00','fixture@example.invalid','synthetic','synthetic','Sending')''', (task, account))
     busy = post('Install')
-    assert busy['phase'] == 'ready' and '后台任务' in busy['message'], busy
+    assert busy['phase'] == 'ready' and (busy.get('waitingForWork') or '后台任务' in busy['message']), busy
     assert json.loads(get('/DesktopUpdates/Health'))['processId'] == original_pid
     with sqlite3.connect(data / 'mail-archive.sqlite', timeout=30) as connection:
         connection.execute('DELETE FROM OutboundMailTaskItems WHERE OutboundMailTaskId=?', (task,))

@@ -107,6 +107,7 @@ namespace MailArchiver.Services.Providers.Imap
             account.ImapServer = endpoint.Host;
             account.ImapPort = endpoint.Port;
             client.ServerCertificateValidationCallback = ServerCertificateValidationCallback;
+            var step = "IMAP connect";
             try
             {
                 var socketOptions = endpoint.SocketOptions ?? (endpoint.UseSsl
@@ -114,14 +115,16 @@ namespace MailArchiver.Services.Providers.Imap
                     : SecureSocketOptions.None);
                 await _networkMail.ConnectAsync(client, endpoint.Host, endpoint.Port,
                     token => client.ConnectAsync(endpoint.Host, endpoint.Port, socketOptions, token));
+                step = "IMAP authenticate";
                 await module.AuthenticateIncomingAsync(client, account);
-                if (_profiles is not null) await _profiles.RecordAttemptAsync(account, false, true);
             }
             catch (Exception ex)
             {
+                ex.Data[MailConnectionFailurePolicy.ImapStepKey] = step;
                 if (_profiles is not null) await _profiles.RecordAttemptAsync(account, false, false, MailConnectionFailurePolicy.Classify(ex).Code.ToString());
                 throw;
             }
+            if (_profiles is not null) await _profiles.RecordAttemptAsync(account, false, true);
         }
 
         /// <summary>
