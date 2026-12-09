@@ -1,5 +1,8 @@
 using MailKit.Security;
 using MailKit.Net.Proxy;
+using MailKit.Net.Imap;
+using MailKit.Net.Smtp;
+using MailArchiver.Services.Providers.Outlook;
 using MailArchiver.Models;
 using System.Net.Sockets;
 
@@ -82,7 +85,27 @@ public static class MailConnectionFailurePolicy
         string message,
         MailFailureStage stage,
         Exception exception)
-        => new(code, message, stage, SafeExceptionCategory(exception));
+        => new(code, message, stage, SafeExceptionCategory(exception), SafeDiagnosticDetail(exception));
+
+    private static string? SafeDiagnosticDetail(Exception exception)
+    {
+        // Record protocol codes and exception types only. Server text can echo credentials.
+        var details = Flatten(exception).Select(failure => failure switch
+        {
+            OutlookGraphReadException { RetryAfter: { } retryAfter } graph
+                => $"Graph HTTP {graph.StatusCode}, Retry-After {Math.Ceiling(retryAfter.TotalSeconds):0}s",
+            OutlookGraphReadException graph => $"Graph HTTP {graph.StatusCode}",
+            MsaOAuthTokenException { StatusCode: { } status } => $"OAuth HTTP {(int)status}",
+            HttpRequestException { StatusCode: { } status } => $"HTTP {(int)status}",
+            ImapCommandException imap => $"IMAP {imap.Response}",
+            SmtpCommandException smtp => $"SMTP {(int)smtp.StatusCode}",
+            SocketException socket => $"Socket {socket.SocketErrorCode}",
+            _ => SafeExceptionCategory(failure)
+        }).Distinct().Take(8).ToArray();
+        return details.Length == 1 && details[0] == SafeExceptionCategory(exception)
+            ? null
+            : string.Join(" / ", details);
+    }
 
     private static string SafeExceptionCategory(Exception exception)
     {

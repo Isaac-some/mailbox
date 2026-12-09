@@ -31,7 +31,8 @@ public sealed record MailFailure(
     MailFailureCode Code,
     string Message,
     MailFailureStage Stage,
-    string ExceptionCategory);
+    string ExceptionCategory,
+    string? DiagnosticDetail = null);
 
 public sealed class MailCredentialFormatException(string message) : InvalidOperationException(message);
 

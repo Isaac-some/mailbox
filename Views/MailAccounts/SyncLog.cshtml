@@ -1,0 +1,101 @@
+@using MailArchiver.Models
+@using MailArchiver.Services
+@inject MailArchiver.Utilities.DateTimeHelper DateTimes
+@model MailArchiver.ViewModels.MailSyncLogViewModel
+@{
+    ViewData["Title"] = "同步日志";
+    var sources = new (MailSyncTrigger Trigger, string Label)[]
+    {
+        (MailSyncTrigger.Manual, "人工操作"),
+        (MailSyncTrigger.Automatic, "后台任务"),
+        (MailSyncTrigger.Unknown, "来源未知")
+    };
+    var sourceLabel = sources.Single(source => source.Trigger == Model.Trigger).Label;
+    var domain = Model.EmailAddress.Split('@').Last().ToLowerInvariant();
+    var version = typeof(MailArchiver.Models.SyncFailureRecord).Assembly.GetName().Version?.ToString(3);
+}
+<a asp-controller="Emails" asp-action="Index" asp-route-SelectedAccountId="@Model.AccountId"
+   class="btn btn-light btn-sm mb-3">返回邮箱</a>
+<h1 class="h3">同步日志</h1>
+<p>@Model.EmailAddress</p>
+@if (Model.LastSync > DateTime.UnixEpoch)
+{
+    <p>最近同步成功 @DateTimes.ConvertToDisplayTimeZone(Model.LastSync).ToString("yyyy-MM-dd HH:mm:ss")</p>
+}
+<nav class="nav nav-tabs mb-3" aria-label="同步日志来源">
+    @foreach (var source in sources)
+    {
+        <a asp-action="SyncLog" asp-route-id="@Model.AccountId" asp-route-trigger="@source.Trigger"
+           class="nav-link @(source.Trigger == Model.Trigger ? "active" : "")"
+           aria-current="@(source.Trigger == Model.Trigger ? "page" : null)">@source.Label</a>
+    }
+</nav>
+@if (Model.Failures.Count == 0)
+{
+    <p>最近 7 天没有此来源的失败记录。</p>
+}
+else
+{
+    <p>最近 7 天的同步失败，最多显示 100 条。</p>
+    <div class="table-responsive">
+        <table class="table align-middle">
+            <thead>
+                <tr><th scope="col">时间</th><th scope="col">操作</th><th scope="col">错误详情</th><th scope="col">诊断</th></tr>
+            </thead>
+            <tbody>
+            @foreach (var failure in Model.Failures)
+            {
+                var operation = failure.Operation switch
+                {
+                    "Synchronize" => "收取邮件",
+                    "FullResync" => "重新同步",
+                    "ValidateConnection" => "验证连接",
+                    "VerifyCredential" => "导入后验证",
+                    "PrepareSending" => "验证发件",
+                    _ => failure.Operation
+                };
+                var message = failure.ExceptionCategory == nameof(TimeoutException) && failure.FailureStage == nameof(MailFailureStage.TargetConnect)
+                    ? "连接邮箱服务器超时。"
+                    : MailConnectionFailurePolicy.SafeMessage(failure.ErrorCode);
+                var utc = MailArchiver.Utilities.DateTimeHelper.EnsureUtc(failure.OccurredAtUtc);
+                var copyText = string.Join("\n", new[]
+                {
+                    $"邮箱助手版本 {version}",
+                    $"故障时间 (UTC) {utc:yyyy-MM-dd HH:mm:ss}",
+                    $"邮箱域名 {domain}",
+                    $"来源 {sourceLabel}",
+                    $"操作 {operation} ({failure.Operation})",
+                    $"错误 {message}",
+                    $"错误码 {failure.ErrorCode}",
+                    $"失败阶段 {failure.FailureStage}",
+                    $"异常类型 {failure.ExceptionCategory}",
+                    $"协议诊断 {failure.DiagnosticDetail ?? "无记录"}",
+                    $"任务 ID {failure.JobId}"
+                });
+                <tr>
+                    <td>@DateTimes.ConvertToDisplayTimeZone(failure.OccurredAtUtc).ToString("yyyy-MM-dd HH:mm:ss")</td>
+                    <td>@operation</td>
+                    <td>@message
+                        <div class="small text-muted text-break">@failure.ErrorCode / @failure.FailureStage / @failure.ExceptionCategory</div>
+                        @if (failure.DiagnosticDetail is not null)
+                        {
+                            <div class="small text-muted text-break">@failure.DiagnosticDetail</div>
+                        }
+                    </td>
+                    <td>
+                        <button class="btn btn-outline-secondary btn-sm text-nowrap" type="button" data-diagnostic="@copyText">
+                            <i class="bi bi-clipboard" aria-hidden="true"></i> 复制诊断
+                        </button>
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+    <p id="diagnostic-copy-status" class="small" role="status"></p>
+    <textarea id="diagnostic-copy-fallback" class="form-control" rows="8" aria-label="诊断记录" readonly hidden></textarea>
+}
+
+@section Scripts {
+    <script src="~/js/sync-log.js" asp-append-version="true"></script>
+}

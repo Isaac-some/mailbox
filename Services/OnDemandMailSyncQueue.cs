@@ -39,7 +39,8 @@ public interface IOnDemandMailSyncQueue
         int accountId,
         MailSyncRequestPriority priority,
         MailSyncRequestKind kind = MailSyncRequestKind.Synchronize,
-        MailSyncRequestOptions? options = null);
+        MailSyncRequestOptions? options = null,
+        MailSyncTrigger trigger = MailSyncTrigger.Automatic);
 
     MailSyncQueueStatus GetStatus(int accountId);
 }
@@ -79,7 +80,8 @@ public sealed class OnDemandMailSyncQueue : BackgroundService, IOnDemandMailSync
         int accountId,
         MailSyncRequestPriority priority,
         MailSyncRequestKind kind = MailSyncRequestKind.Synchronize,
-        MailSyncRequestOptions? options = null)
+        MailSyncRequestOptions? options = null,
+        MailSyncTrigger trigger = MailSyncTrigger.Automatic)
     {
         if (priority == MailSyncRequestPriority.Interactive) _concurrency.PrioritizeAccount(accountId);
         lock (_queueLock)
@@ -100,12 +102,14 @@ public sealed class OnDemandMailSyncQueue : BackgroundService, IOnDemandMailSync
                     // A broader request upgrades the queued work without allowing a
                     // background request to demote an interactive one.
                     priority = (MailSyncRequestPriority)Math.Max((int)priority, (int)existing.Priority);
+                    if (existing.Trigger == MailSyncTrigger.Manual)
+                        trigger = MailSyncTrigger.Manual;
                     if (options is null)
                         options = existing.Options;
                     else if (existing.Options is not null)
                         options = existing.Options.Merge(options);
 
-                    if (priority == existing.Priority && options == existing.Options)
+                    if (priority == existing.Priority && options == existing.Options && trigger == existing.Trigger)
                         return existing.ToStatus();
                 }
             }
@@ -116,7 +120,8 @@ public sealed class OnDemandMailSyncQueue : BackgroundService, IOnDemandMailSync
                 MailSyncQueueState.Queued,
                 priority,
                 kind,
-                options?.Normalize());
+                options?.Normalize(),
+                trigger);
             _entries[accountId] = entry;
 
             var request = new QueueRequest(entry.Token, accountId);
@@ -319,6 +324,15 @@ public sealed class OnDemandMailSyncQueue : BackgroundService, IOnDemandMailSync
         try
         {
             await provider.SyncMailAccountAsync(account, jobId, entry.Options);
+            if (syncJobs.GetJob(jobId) is { Status: SyncJobStatus.RateLimited or SyncJobStatus.Failed } job)
+            {
+                var code = Enum.TryParse<MailFailureCode>(job.ErrorCode, out var parsedCode)
+                    ? parsedCode : MailFailureCode.Unexpected;
+                var stage = code == MailFailureCode.RateLimited ? MailFailureStage.RateLimit : MailFailureStage.Unexpected;
+                await RecordFailureAsync(entry, jobId,
+                    new MailFailure(code, MailConnectionFailurePolicy.SafeMessage(code.ToString()), stage, "SyncJobStatus"));
+                return;
+            }
             if (providerModule is not null)
             {
                 var canSend = await providerModule.TestOutgoingConnectionAsync(account, timeout.Token);
@@ -330,6 +344,10 @@ public sealed class OnDemandMailSyncQueue : BackgroundService, IOnDemandMailSync
         }
         catch (Exception ex)
         {
+            var failure = MailConnectionFailurePolicy.Classify(ex);
+            syncJobs.CompleteJob(jobId, false, failure.Message, failure.Code.ToString());
+            await RecordFailureAsync(entry, jobId, failure);
+
             // A credential can be SMTP-only. Preserve the IMAP failure for the
             // sync job, but still probe SMTP so the classification endpoint can
             // report Smtp instead of collapsing both capabilities to Unknown.
@@ -348,19 +366,22 @@ public sealed class OnDemandMailSyncQueue : BackgroundService, IOnDemandMailSync
                 UpdateCredentialCapabilities(account, canReceive: false, canSend: canSend);
                 await dbContext.SaveChangesAsync(stoppingToken);
             }
-            var failure = MailConnectionFailurePolicy.Classify(ex);
-            syncJobs.CompleteJob(jobId, false, failure.Message, failure.Code.ToString());
-            try
-            {
-                var recorder = services.GetRequiredService<ISyncFailureRecorder>();
-                await recorder.RecordAsync(jobId, account.Id, entry.Kind.ToString(), failure);
-            }
-            catch (Exception recordException)
-            {
-                _logger.LogWarning("Failed to persist failure for sync job {JobId}: {ExceptionCategory}",
-                    jobId, MailConnectionFailurePolicy.Classify(recordException).ExceptionCategory);
-            }
             throw;
+        }
+    }
+
+    private async Task RecordFailureAsync(QueueEntry entry, string jobId, MailFailure failure)
+    {
+        try
+        {
+            using var scope = _serviceProvider.CreateScope();
+            var recorder = scope.ServiceProvider.GetRequiredService<ISyncFailureRecorder>();
+            await recorder.RecordAsync(jobId, entry.AccountId, entry.Kind.ToString(), failure, entry.Trigger);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Failed to persist failure for sync job {JobId}: {ExceptionCategory}",
+                jobId, MailConnectionFailurePolicy.Classify(ex).ExceptionCategory);
         }
     }
 
@@ -428,7 +449,8 @@ public sealed class OnDemandMailSyncQueue : BackgroundService, IOnDemandMailSync
         MailSyncQueueState State,
         MailSyncRequestPriority Priority,
         MailSyncRequestKind Kind,
-        MailSyncRequestOptions? Options)
+        MailSyncRequestOptions? Options,
+        MailSyncTrigger Trigger)
     {
         public MailSyncQueueStatus ToStatus() => new(AccountId, State, Kind, Priority);
     }

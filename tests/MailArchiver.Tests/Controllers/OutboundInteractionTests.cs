@@ -153,7 +153,7 @@ public sealed class OutboundInteractionTests
     private sealed class Queue : IOnDemandMailSyncQueue
     {
         public List<(int Id, int? Actor, MailSyncRequestKind Kind)> Requests = [];
-        public MailSyncQueueStatus Enqueue(int id, MailSyncRequestPriority priority, MailSyncRequestKind kind = MailSyncRequestKind.Synchronize, MailSyncRequestOptions? options = null)
+        public MailSyncQueueStatus Enqueue(int id, MailSyncRequestPriority priority, MailSyncRequestKind kind = MailSyncRequestKind.Synchronize, MailSyncRequestOptions? options = null, MailSyncTrigger trigger = MailSyncTrigger.Automatic)
         { Requests.Add((id, options?.RequestedByUserId, kind)); return new(id, MailSyncQueueState.Queued, kind, priority); }
         public MailSyncQueueStatus GetStatus(int id) => new(id, MailSyncQueueState.NotQueued, null, null);
     }

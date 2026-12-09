@@ -33,6 +33,10 @@ namespace MailArchiver.Data
 
             modelBuilder.Entity<SyncFailureRecord>()
                 .HasIndex(record => record.OccurredAtUtc);
+            modelBuilder.Entity<SyncFailureRecord>()
+                .Property(record => record.Trigger)
+                .HasConversion<string>()
+                .HasDefaultValue(MailSyncTrigger.Unknown);
 
             // The packaged macOS application runs on SQLite, which has no schemas.
             // Docker/PostgreSQL deployments keep their existing schema unchanged.
