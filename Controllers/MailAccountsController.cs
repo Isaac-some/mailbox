@@ -1642,7 +1642,11 @@ namespace MailArchiver.Controllers
             var account = await ManageableMailAccounts()
                 .AsNoTracking()
                 .Where(account => account.Id == id)
-                .Select(account => new { account.EmailAddress, account.LastSync })
+                .Select(account => new
+                {
+                    account.EmailAddress, account.LastSync, account.MailProviderKind,
+                    account.ImapServer, account.ImapPort, account.PreferredIncomingAuth
+                })
                 .SingleOrDefaultAsync(cancellationToken);
             if (account is null)
                 return NotFound();
@@ -1656,7 +1660,8 @@ namespace MailArchiver.Controllers
                 .Take(100)
                 .ToListAsync(cancellationToken);
 
-            return View(new MailSyncLogViewModel(id, account.EmailAddress, account.LastSync, trigger, failures));
+            return View(new MailSyncLogViewModel(id, account.EmailAddress, account.LastSync, account.MailProviderKind,
+                account.ImapServer, account.ImapPort, account.PreferredIncomingAuth, trigger, failures));
         }
 
         [HttpPost]

@@ -10,6 +10,8 @@ namespace MailArchiver.Services;
 
 public static class MailConnectionFailurePolicy
 {
+    internal const string ImapStepKey = "MailArchiver.ImapStep";
+
     public static MailFailure Classify(Exception exception)
     {
         var failures = Flatten(exception).ToArray();
@@ -101,7 +103,11 @@ public static class MailConnectionFailurePolicy
             SmtpCommandException smtp => $"SMTP {(int)smtp.StatusCode}",
             SocketException socket => $"Socket {socket.SocketErrorCode}",
             _ => SafeExceptionCategory(failure)
-        }).Distinct().Take(8).ToArray();
+        }).Concat(Flatten(exception)
+            .Select(failure => failure.Data[ImapStepKey] as string)
+            .Where(step => step is "IMAP connect" or "IMAP authenticate")
+            .OfType<string>())
+            .Distinct().Take(8).ToArray();
         return details.Length == 1 && details[0] == SafeExceptionCategory(exception)
             ? null
             : string.Join(" / ", details);

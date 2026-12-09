@@ -10,9 +10,7 @@
         (MailSyncTrigger.Automatic, "后台任务"),
         (MailSyncTrigger.Unknown, "来源未知")
     };
-    var sourceLabel = sources.Single(source => source.Trigger == Model.Trigger).Label;
-    var domain = Model.EmailAddress.Split('@').Last().ToLowerInvariant();
-    var version = typeof(MailArchiver.Models.SyncFailureRecord).Assembly.GetName().Version?.ToString(3);
+    var version = typeof(SyncFailureRecord).Assembly.GetName().Version!.ToString(3);
 }
 <a asp-controller="Emails" asp-action="Index" asp-route-SelectedAccountId="@Model.AccountId"
    class="btn btn-light btn-sm mb-3">返回邮箱</a>
@@ -20,7 +18,7 @@
 <p>@Model.EmailAddress</p>
 @if (Model.LastSync > DateTime.UnixEpoch)
 {
-    <p>最近同步成功 @DateTimes.ConvertToDisplayTimeZone(Model.LastSync).ToString("yyyy-MM-dd HH:mm:ss")</p>
+    <p>最近同步成功 @DateTimes.ConvertUtcToDisplayTime(Model.LastSync).ToString("yyyy-MM-dd HH:mm:ss")</p>
 }
 <nav class="nav nav-tabs mb-3" aria-label="同步日志来源">
     @foreach (var source in sources)
@@ -45,35 +43,14 @@ else
             <tbody>
             @foreach (var failure in Model.Failures)
             {
-                var operation = failure.Operation switch
-                {
-                    "Synchronize" => "收取邮件",
-                    "FullResync" => "重新同步",
-                    "ValidateConnection" => "验证连接",
-                    "VerifyCredential" => "导入后验证",
-                    "PrepareSending" => "验证发件",
-                    _ => failure.Operation
-                };
+                var operation = MailSyncDiagnosticReport.OperationLabel(failure.Operation);
                 var message = failure.ExceptionCategory == nameof(TimeoutException) && failure.FailureStage == nameof(MailFailureStage.TargetConnect)
                     ? "连接邮箱服务器超时。"
                     : MailConnectionFailurePolicy.SafeMessage(failure.ErrorCode);
-                var utc = MailArchiver.Utilities.DateTimeHelper.EnsureUtc(failure.OccurredAtUtc);
-                var copyText = string.Join("\n", new[]
-                {
-                    $"邮箱助手版本 {version}",
-                    $"故障时间 (UTC) {utc:yyyy-MM-dd HH:mm:ss}",
-                    $"邮箱域名 {domain}",
-                    $"来源 {sourceLabel}",
-                    $"操作 {operation} ({failure.Operation})",
-                    $"错误 {message}",
-                    $"错误码 {failure.ErrorCode}",
-                    $"失败阶段 {failure.FailureStage}",
-                    $"异常类型 {failure.ExceptionCategory}",
-                    $"协议诊断 {failure.DiagnosticDetail ?? "无记录"}",
-                    $"任务 ID {failure.JobId}"
-                });
+                var copyText = MailSyncDiagnosticReport.Format(failure, Model.EmailAddress, Model.Provider,
+                    Model.ImapHost, Model.ImapPort, Model.IncomingAuth, Model.LastSync, version);
                 <tr>
-                    <td>@DateTimes.ConvertToDisplayTimeZone(failure.OccurredAtUtc).ToString("yyyy-MM-dd HH:mm:ss")</td>
+                    <td>@DateTimes.ConvertUtcToDisplayTime(failure.OccurredAtUtc).ToString("yyyy-MM-dd HH:mm:ss")</td>
                     <td>@operation</td>
                     <td>@message
                         <div class="small text-muted text-break">@failure.ErrorCode / @failure.FailureStage / @failure.ExceptionCategory</div>
@@ -84,7 +61,7 @@ else
                     </td>
                     <td>
                         <button class="btn btn-outline-secondary btn-sm text-nowrap" type="button" data-diagnostic="@copyText">
-                            <i class="bi bi-clipboard" aria-hidden="true"></i> 复制诊断
+                            <i class="bi bi-clipboard" aria-hidden="true"></i> 复制故障报告
                         </button>
                     </td>
                 </tr>
